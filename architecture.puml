@@ -1,0 +1,80 @@
+@startuml
+
+top to bottom direction
+
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam defaultTextAlignment center
+
+rectangle "5 CSV-файлов\nИнтервал 15 минут" as CSV
+rectangle "stream_generator.py" as Generator
+
+queue "Apache Kafka\nforex_stream\n3 партиции" as Kafka
+
+package "Apache Airflow" {
+
+    rectangle "forex_kafka_watcher_dag" as Watcher
+    rectangle "forex_incremental_etl_dag" as ETL
+
+}
+
+package "ClickHouse" {
+
+    package "staging" {
+
+        rectangle "forex_queue\nKafka Engine" as QueueTable
+        rectangle "mv_forex_kafka" as KafkaMV
+        database "forex_raw\nMergeTree" as Raw
+
+        rectangle "forex_valid_view" as ValidView
+        rectangle "forex_errors_view" as ErrorsView
+
+        database "forex_errors\nMergeTree" as Errors
+
+    }
+
+    package "storage" {
+
+        database "forex_clean\nMergeTree" as Clean
+
+    }
+
+    package "data_marts" {
+
+        rectangle "mv_forex_hourly_mart" as HourlyMV
+        rectangle "mv_forex_daily_mart" as DailyMV
+
+        database "forex_hourly_mart\nAggregatingMergeTree" as Hourly
+        database "forex_daily_mart\nAggregatingMergeTree" as Daily
+
+    }
+
+}
+
+CSV --> Generator
+Generator --> Kafka
+
+Kafka --> QueueTable : clickhouse_forex_group
+Kafka --> Watcher : airflow_kafka_watcher_group
+
+QueueTable --> KafkaMV
+KafkaMV --> Raw
+
+Watcher ..> ETL : TriggerDagRunOperator
+
+Raw --> ValidView
+Raw --> ErrorsView
+
+ETL ..> ValidView : load_valid_data
+ETL ..> ErrorsView : load_error_data
+
+ValidView --> Clean
+ErrorsView --> Errors
+
+Clean --> HourlyMV
+Clean --> DailyMV
+
+HourlyMV --> Hourly
+DailyMV --> Daily
+
+@enduml
